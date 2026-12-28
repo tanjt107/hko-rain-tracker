@@ -1,0 +1,1011 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>香港天文台降雨預報驗證器</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans TC"', '"PingFang HK"', '"Microsoft JhengHei"', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      background-color: #f8fafc;
+      color: #0f172a;
+      font-feature-settings: "tnum" 1;
+      font-variant-numeric: tabular-nums;
+    }
+    .tab-btn-active {
+      background-color: #0f172a;
+      color: #ffffff;
+    }
+    .tab-btn-idle {
+      background-color: #ffffff;
+      color: #475569;
+    }
+    .tab-btn-idle:hover {
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    .date-strip::-webkit-scrollbar {
+      height: 6px;
+    }
+    .date-strip::-webkit-scrollbar-thumb {
+      background-color: #cbd5e1;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+  <div class="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
+
+    <!-- Header -->
+    <header class="space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+        <div class="space-y-1.5">
+          <div class="inline-flex items-center gap-2 text-xs font-medium px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 border border-sky-200">
+            <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+            香港天文台 Open Data 實測追蹤（v1）
+          </div>
+          <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            香港天文台降雨預報驗證器
+          </h1>
+          <p class="text-sm sm:text-base text-slate-600">
+            天文台九天天氣預報係咪真係「唔準又成日轉」？自動記錄每次預報快照，並對照天文台總部（RF023）實測日雨量。
+          </p>
+        </div>
+
+        <!-- Data Mode Switch -->
+        <div class="flex items-center gap-1 p-1 rounded-xl bg-white border border-slate-200 shadow-xs self-start shrink-0">
+          <button id="btn-mode-real" type="button" class="px-3 py-1.5 text-xs font-medium rounded-lg transition tab-btn-active">
+            真實數據
+          </button>
+          <button id="btn-mode-demo" type="button" class="px-3 py-1.5 text-xs font-medium rounded-lg transition tab-btn-idle">
+            模擬示範（30 日）
+          </button>
+        </div>
+      </div>
+
+      <!-- Demo Mode Banner -->
+      <div id="demo-banner" class="hidden rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <span class="font-semibold">模擬示範模式：</span>
+          現正顯示 30 日模擬數據，方便預覽累積足夠樣本後嘅圖表同改口追蹤效果，並非真實天文台紀錄。
+        </div>
+        <button id="btn-back-real" type="button" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-amber-900 text-white hover:bg-amber-800 self-start sm:self-auto shrink-0">
+          切回真實數據
+        </button>
+      </div>
+
+      <!-- Error Banner (e.g. file:// CORS) -->
+      <div id="error-banner" class="hidden rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-900 space-y-1"></div>
+
+      <!-- Status Bar -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="bg-white rounded-xl border border-slate-200 px-4 py-3">
+          <div class="text-xs text-slate-500">預報快照數（FND）</div>
+          <div id="stat-snapshots" class="text-xl font-bold text-slate-900 mt-0.5">—</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 px-4 py-3">
+          <div class="text-xs text-slate-500">完整實測天數（≥22h）</div>
+          <div id="stat-complete-days" class="text-xl font-bold text-slate-900 mt-0.5">—</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 px-4 py-3">
+          <div class="text-xs text-slate-500">已錄實測小時（RF023）</div>
+          <div id="stat-hours" class="text-xl font-bold text-slate-900 mt-0.5">—</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 px-4 py-3">
+          <div class="text-xs text-slate-500">最後抓取時間（HKT）</div>
+          <div id="stat-last-checked" class="text-sm font-semibold text-slate-900 mt-1.5 truncate">—</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Global Filter Controls -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider mr-1">實測落雨門檻</span>
+        <div class="inline-flex rounded-xl border border-slate-200 p-0.5 bg-slate-50">
+          <button data-threshold="10" type="button" class="threshold-btn px-3 py-1.5 text-xs font-medium rounded-lg transition tab-btn-active">
+            ≥ 10mm（官方顯著降雨）
+          </button>
+          <button data-threshold="0.5" type="button" class="threshold-btn px-3 py-1.5 text-xs font-medium rounded-lg transition tab-btn-idle">
+            ≥ 0.5mm（體感有雨）
+          </button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider mr-1">預報提前日數</span>
+        <div class="inline-flex flex-wrap rounded-xl border border-slate-200 p-0.5 bg-slate-50">
+          <button data-lead="all" type="button" class="lead-btn px-2.5 py-1.5 text-xs font-medium rounded-lg transition tab-btn-active">
+            全部（1–9 日）
+          </button>
+          <button data-lead="1" type="button" class="lead-btn px-2.5 py-1.5 text-xs font-medium rounded-lg transition tab-btn-idle">
+            前一日（Day+1）
+          </button>
+          <button data-lead="2-3" type="button" class="lead-btn px-2.5 py-1.5 text-xs font-medium rounded-lg transition tab-btn-idle">
+            2–3 日前
+          </button>
+          <button data-lead="4-9" type="button" class="lead-btn px-2.5 py-1.5 text-xs font-medium rounded-lg transition tab-btn-idle">
+            4–9 日前
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Widget 1: PSR 5-Tier Calibration -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+        <div>
+          <h2 class="text-lg sm:text-xl font-bold text-slate-900">
+            一、顯著降雨概率（PSR）5 級實際落雨率對照
+          </h2>
+          <p id="psr-subtitle" class="text-xs sm:text-sm text-slate-500 mt-1">
+            對比天文台標稱機率區間與實際達標率（以每日每提前日數最新快照計算，僅納入已累積 ≥22 小時實測之完整日子）。
+          </p>
+        </div>
+        <div id="psr-sample-badge" class="text-xs font-medium text-slate-600 bg-slate-100 px-3 py-1 rounded-full self-start sm:self-auto">
+          有效樣本：0 日次
+        </div>
+      </div>
+
+      <!-- Cold Start Empty State -->
+      <div id="psr-empty" class="hidden rounded-xl bg-slate-50 border border-dashed border-slate-300 p-6 text-center space-y-3">
+        <div class="text-2xl">⏳</div>
+        <div class="text-sm font-semibold text-slate-800">
+          等待首個完整實測日完成（需累積滿 ≥ 22 小時實測雨量）
+        </div>
+        <p class="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
+          因為天文台官方 API 唔提供歷史預報，系統剛啟動儲數，要等聽日完結並累積完整 24 小時實測後先會有第一批驗證結果。你可以先睇下方嘅「單日預報改口時間線」，或者撳下面預覽 30 日模擬效果：
+        </p>
+        <button id="btn-empty-demo" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition">
+          預覽 30 日模擬數據效果
+        </button>
+      </div>
+
+      <!-- Chart + Table Wrapper -->
+      <div id="psr-content" class="space-y-6">
+        <div class="h-64 sm:h-72 w-full">
+          <canvas id="psr-chart"></canvas>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                <th class="py-2.5 pr-3">PSR 級別</th>
+                <th class="py-2.5 px-3">官方標稱機率</th>
+                <th class="py-2.5 px-3 text-right">樣本數（日次）</th>
+                <th class="py-2.5 px-3 text-right">實際達標次數</th>
+                <th class="py-2.5 px-3 text-right">實際達標率</th>
+                <th class="py-2.5 pl-3 text-right">校準判定</th>
+              </tr>
+            </thead>
+            <tbody id="psr-table-body" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Widget 2: Daily Forecast Revision Timeline -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h2 class="text-lg sm:text-xl font-bold text-slate-900">
+            二、單日預報改口時間線
+          </h2>
+          <p class="text-xs sm:text-sm text-slate-500 mt-1">
+            揀選任何目標日期，逐次檢視天文台由 9 日前到當日點樣修改 PSR 級別、天氣圖示同預報文字，並對照最終實測雨量。
+          </p>
+        </div>
+
+        <!-- Volatility Quick Stats -->
+        <div class="flex flex-wrap gap-2 text-xs">
+          <span id="vol-avg-flips" class="px-3 py-1 rounded-full bg-slate-100 text-slate-700 font-medium">
+            平均改口：—
+          </span>
+          <span id="vol-flipflop-rate" class="px-3 py-1 rounded-full bg-rose-50 text-rose-700 font-medium border border-rose-200">
+            彈出彈入日數：—
+          </span>
+        </div>
+      </div>
+
+      <!-- Date Selector Strip -->
+      <div class="space-y-2">
+        <div class="text-xs font-medium text-slate-500">選擇目標預報日期（最新排前）：</div>
+        <div id="date-strip" class="date-strip flex gap-2 overflow-x-auto pb-2"></div>
+      </div>
+
+      <!-- Selected Date Detail Card -->
+      <div id="timeline-detail" class="rounded-xl bg-slate-50 border border-slate-200 p-4 sm:p-5 space-y-4">
+        <div id="timeline-header" class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200"></div>
+        <ol id="timeline-list" class="relative border-l-2 border-slate-200 ml-3 space-y-4"></ol>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="text-xs text-slate-500 flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-t border-slate-200 pt-5">
+      <div>
+        數據來源：香港天文台開放數據 API（<code class="text-slate-700">weather.php?dataType=fnd&amp;lang=tc</code> 及 <code class="text-slate-700">hourlyRainfall.php?lang=tc</code>，測站：香港天文台 RF023）。
+      </div>
+      <div class="flex items-center gap-3 shrink-0">
+        <a href="./data/fnd.json" target="_blank" rel="noopener" class="text-sky-700 hover:underline">fnd.json</a>
+        <span>·</span>
+        <a href="./data/hko_rain.json" target="_blank" rel="noopener" class="text-sky-700 hover:underline">hko_rain.json</a>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const PSR_TIERS = [
+      { key: '高', rank: 5, label: '高', officialText: '≥ 70%', min: 70, max: 100, mid: 85, badgeClass: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
+      { key: '中高', rank: 4, label: '中高', officialText: '55% – 69%', min: 55, max: 69, mid: 62, badgeClass: 'bg-sky-100 text-sky-800 border-sky-200' },
+      { key: '中', rank: 3, label: '中', officialText: '45% – 54%', min: 45, max: 54, mid: 50, badgeClass: 'bg-teal-100 text-teal-800 border-teal-200' },
+      { key: '中低', rank: 2, label: '中低', officialText: '30% – 44%', min: 30, max: 44, mid: 37, badgeClass: 'bg-amber-100 text-amber-800 border-amber-200' },
+      { key: '低', rank: 1, label: '低', officialText: '< 30%', min: 0, max: 29, mid: 15, badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' },
+    ];
+
+    const PSR_BY_KEY = Object.fromEntries(PSR_TIERS.map((t) => [t.key, t]));
+
+    const HKO_ICON_MAP = {
+      50: { emoji: '☀️', label: '陽光充沛' },
+      51: { emoji: '🌤️', label: '間有陽光' },
+      52: { emoji: '⛅', label: '短暫陽光' },
+      53: { emoji: '🌦️', label: '間有陽光幾陣驟雨' },
+      54: { emoji: '🌦️', label: '短暫陽光有驟雨' },
+      60: { emoji: '☁️', label: '多雲' },
+      61: { emoji: '☁️', label: '密雲' },
+      62: { emoji: '🌦️', label: '微雨' },
+      63: { emoji: '🌧️', label: '雨' },
+      64: { emoji: '⛈️', label: '大雨' },
+      65: { emoji: '⛈️', label: '雷暴' },
+      80: { emoji: '💨', label: '大風' },
+      81: { emoji: '🏜️', label: '乾燥' },
+      82: { emoji: '💧', label: '潮濕' },
+      83: { emoji: '🌫️', label: '霧' },
+      84: { emoji: '🌫️', label: '薄霧' },
+      85: { emoji: '🌫️', label: '煙霞' },
+      90: { emoji: '🔥', label: '熱' },
+      91: { emoji: '🌡️', label: '暖' },
+      92: { emoji: '🍃', label: '涼' },
+      93: { emoji: '❄️', label: '冷' },
+    };
+
+    const COMPLETE_DAY_HOURS = 22;
+
+    const state = {
+      mode: 'real', // 'real' | 'demo'
+      threshold: 10, // 10 | 0.5
+      leadFilter: 'all', // 'all' | '1' | '2-3' | '4-9'
+      selectedDate: null,
+      realData: { fnd: null, rain: null, loadError: null },
+      demoData: null,
+      chart: null,
+    };
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatHktShort(isoStr) {
+      if (!isoStr) return '—';
+      const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(isoStr);
+      if (!m) return isoStr;
+      return `${m[2]}/${m[3]} ${m[4]}:${m[5]}`;
+    }
+
+    function dateDiffDays(targetDateStr, updateIsoStr) {
+      const updateDateStr = updateIsoStr.slice(0, 10);
+      const t = Date.parse(`${targetDateStr}T00:00:00Z`);
+      const u = Date.parse(`${updateDateStr}T00:00:00Z`);
+      return Math.round((t - u) / 86400000);
+    }
+
+    function psrBadgeHtml(psr) {
+      const tier = PSR_BY_KEY[psr] || { label: psr || '—', badgeClass: 'bg-slate-100 text-slate-600 border-slate-200' };
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold border ${tier.badgeClass}">${escapeHtml(tier.label)}</span>`;
+    }
+
+    function iconBadgeHtml(iconCode) {
+      const info = HKO_ICON_MAP[iconCode] || { emoji: '🌥️', label: `圖示 ${iconCode}` };
+      return `<span class="inline-flex items-center gap-1 text-xs text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md" title="HKO 圖示編號 ${escapeHtml(iconCode)}"><span>${info.emoji}</span><span>${escapeHtml(info.label)}</span></span>`;
+    }
+
+    /**
+     * Build deterministic 30-day demo dataset so users can preview full charts immediately on Day 1.
+     */
+    function generateDemoData() {
+      const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+      const rankToPsr = { 1: '低', 2: '中低', 3: '中', 4: '中高', 5: '高' };
+      const rankToWeather = {
+        1: { icon: 51, weather: '部分時間有陽光，日間乾燥。' },
+        2: { icon: 52, weather: '短暫時間有陽光，有一兩陣微雨。' },
+        3: { icon: 54, weather: '大致多雲，間中有驟雨。' },
+        4: { icon: 63, weather: '多雲，有幾陣驟雨及局部地區雷暴。' },
+        5: { icon: 64, weather: '密雲，間中有大雨及狂風雷暴。' },
+      };
+
+      // Simple seeded PRNG (Mulberry32)
+      let seed = 20260701;
+      const rand = () => {
+        seed |= 0;
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+
+      const start = new Date('2026-06-01T00:00:00Z');
+      const totalDays = 36;
+      const allDates = [];
+      for (let i = 0; i < totalDays; i++) {
+        const d = new Date(start.getTime() + i * 86400000);
+        allDates.push({
+          str: d.toISOString().slice(0, 10),
+          week: weekdays[d.getUTCDay()],
+        });
+      }
+
+      // Assign simulated true rainfall for first 30 days
+      const daily = {};
+      const hourly = {};
+      const trueRainByDate = {};
+      for (let i = 0; i < 30; i++) {
+        const dateStr = allDates[i].str;
+        const r = rand();
+        let mm = 0;
+        if (r > 0.72) mm = Math.round((12 + rand() * 55) * 10) / 10;
+        else if (r > 0.48) mm = Math.round((0.8 + rand() * 8.5) * 10) / 10;
+        else mm = 0;
+        trueRainByDate[dateStr] = mm;
+        daily[dateStr] = { totalMm: mm, hoursCount: 24, missingHours: 0 };
+        for (let h = 0; h < 24; h++) {
+          const hh = String(h).padStart(2, '0');
+          hourly[`${dateStr}T${hh}`] = { mm: h === 14 ? mm : 0, obsTime: `${dateStr}T${hh}:00:00+08:00`, missing: false };
+        }
+      }
+
+      // Generate 2 snapshots per day for 30 days (11:30 & 16:30), with realistic forecast flips
+      const snapshots = [];
+      const dayTrajectory = {};
+      for (let i = 0; i < totalDays; i++) {
+        const dateStr = allDates[i].str;
+        const actual = trueRainByDate[dateStr] ?? (rand() > 0.65 ? 18 : 0);
+        const targetRank = actual >= 15 ? 5 : actual >= 10 ? 4 : actual >= 1 ? 3 : 1;
+        // Start slightly noisier 9 days out, sometimes flip-flopping mid-way
+        const initRank = Math.max(1, Math.min(5, Math.round(1 + rand() * 4)));
+        const hasFlipFlop = rand() < 0.34;
+        dayTrajectory[dateStr] = { targetRank, initRank, hasFlipFlop };
+      }
+
+      for (let dayIdx = 0; dayIdx < 30; dayIdx++) {
+        const issueDate = allDates[dayIdx].str;
+        for (const timePart of ['11:30:00', '16:30:00']) {
+          const updateTime = `${issueDate}T${timePart}+08:00`;
+          const forecasts = [];
+          for (let lead = 1; lead <= 9; lead++) {
+            const targetObj = allDates[dayIdx + lead];
+            if (!targetObj) continue;
+            const traj = dayTrajectory[targetObj.str];
+            let rank;
+            if (lead >= 6) {
+              rank = traj.initRank;
+            } else if (lead >= 3) {
+              if (traj.hasFlipFlop) {
+                // Deliberately swing opposite direction mid-week for realistic flip-flop
+                rank = lead % 2 === 0 ? Math.min(5, traj.targetRank + 1) : Math.max(1, traj.targetRank - 2);
+              } else {
+                rank = Math.round((traj.initRank + traj.targetRank) / 2);
+              }
+            } else {
+              // Close to day: slightly over-predict some dry days for realistic demo contrast
+              rank = traj.targetRank;
+              if (rank === 1 && rand() < 0.22) rank = 3;
+              if (rank === 3 && rand() < 0.25) rank = 4;
+            }
+            if (timePart === '16:30:00' && lead <= 2 && rand() < 0.18) {
+              rank = Math.max(1, Math.min(5, rank + (rand() < 0.5 ? 1 : -1)));
+            }
+            const psr = rankToPsr[rank];
+            const w = rankToWeather[rank];
+            forecasts.push({
+              date: targetObj.str,
+              week: targetObj.week,
+              psr,
+              icon: w.icon,
+              weather: w.weather,
+              maxTemp: 31,
+              minTemp: 26,
+            });
+          }
+          snapshots.push({ updateTime, forecasts });
+        }
+      }
+
+      return {
+        fnd: { lastChecked: '2026-06-30T16:35:00+08:00', snapshots },
+        rain: { stationId: 'RF023', stationName: '香港天文台', lastChecked: '2026-06-30T23:05:00+08:00', hourly, daily },
+      };
+    }
+
+    function getActiveData() {
+      if (state.mode === 'demo') {
+        if (!state.demoData) state.demoData = generateDemoData();
+        return state.demoData;
+      }
+      return state.realData;
+    }
+
+    function matchesLeadFilter(leadDays, filter) {
+      if (leadDays < 1 || leadDays > 9) return false;
+      if (filter === 'all') return true;
+      if (filter === '1') return leadDays === 1;
+      if (filter === '2-3') return leadDays >= 2 && leadDays <= 3;
+      if (filter === '4-9') return leadDays >= 4 && leadDays <= 9;
+      return true;
+    }
+
+    /**
+     * Compute PSR calibration stats using the latest snapshot per (forecastDate, leadDays)
+     * so multiple intraday updates don't double-count the same lead-day forecast.
+     */
+    function computePsrCalibration(fnd, rain, threshold, leadFilter) {
+      const daily = rain?.daily || {};
+      const completeDates = new Set(
+        Object.entries(daily)
+          .filter(([, info]) => info.hoursCount >= COMPLETE_DAY_HOURS)
+          .map(([d]) => d)
+      );
+
+      // Deduplicate by (targetDate, leadDays) keeping latest updateTime for that lead day
+      const byDateAndLead = new Map();
+      for (const snap of fnd?.snapshots || []) {
+        for (const fc of snap.forecasts || []) {
+          if (!completeDates.has(fc.date)) continue;
+          const lead = dateDiffDays(fc.date, snap.updateTime);
+          if (!matchesLeadFilter(lead, leadFilter)) continue;
+          const key = `${fc.date}|${lead}`;
+          const prev = byDateAndLead.get(key);
+          if (!prev || snap.updateTime > prev.updateTime) {
+            byDateAndLead.set(key, {
+              date: fc.date,
+              lead,
+              psr: fc.psr,
+              updateTime: snap.updateTime,
+              actualMm: daily[fc.date].totalMm,
+            });
+          }
+        }
+      }
+
+      const stats = PSR_TIERS.map((tier) => ({
+        ...tier,
+        samples: 0,
+        hits: 0,
+        rate: null,
+      }));
+      const byTier = Object.fromEntries(stats.map((s) => [s.key, s]));
+
+      for (const rec of byDateAndLead.values()) {
+        const bucket = byTier[rec.psr];
+        if (!bucket) continue;
+        bucket.samples += 1;
+        if (rec.actualMm >= threshold) bucket.hits += 1;
+      }
+
+      for (const s of stats) {
+        s.rate = s.samples > 0 ? Math.round((s.hits / s.samples) * 1000) / 10 : null;
+      }
+
+      return {
+        completeDaysCount: completeDates.size,
+        totalSamples: byDateAndLead.size,
+        stats,
+      };
+    }
+
+    /**
+     * Group all forecast snapshots by target date and compute revision counts & flip-flop flags.
+     */
+    function buildDateTimelines(fnd, rain) {
+      const map = new Map();
+      for (const snap of fnd?.snapshots || []) {
+        for (const fc of snap.forecasts || []) {
+          if (!map.has(fc.date)) {
+            map.set(fc.date, {
+              date: fc.date,
+              week: fc.week || '',
+              entries: [],
+            });
+          }
+          const item = map.get(fc.date);
+          if (fc.week) item.week = fc.week;
+          item.entries.push({
+            updateTime: snap.updateTime,
+            leadDays: dateDiffDays(fc.date, snap.updateTime),
+            psr: fc.psr,
+            psrRank: PSR_BY_KEY[fc.psr]?.rank ?? 0,
+            icon: fc.icon,
+            weather: fc.weather,
+            maxTemp: fc.maxTemp,
+            minTemp: fc.minTemp,
+          });
+        }
+      }
+
+      const timelines = [];
+      for (const item of map.values()) {
+        item.entries.sort((a, b) => a.updateTime.localeCompare(b.updateTime));
+        let psrChanges = 0;
+        let iconChanges = 0;
+        let hasUp = false;
+        let hasDown = false;
+
+        for (let i = 1; i < item.entries.length; i++) {
+          const prev = item.entries[i - 1];
+          const curr = item.entries[i];
+          if (curr.psr !== prev.psr) {
+            psrChanges += 1;
+            if (curr.psrRank > prev.psrRank) hasUp = true;
+            if (curr.psrRank < prev.psrRank) hasDown = true;
+          }
+          if (curr.icon !== prev.icon) {
+            iconChanges += 1;
+          }
+        }
+
+        const isFlipFlop = hasUp && hasDown;
+        const rainInfo = rain?.daily?.[item.date] || null;
+
+        timelines.push({
+          ...item,
+          psrChanges,
+          iconChanges,
+          totalChanges: psrChanges + iconChanges,
+          isFlipFlop,
+          latest: item.entries[item.entries.length - 1],
+          rainInfo,
+        });
+      }
+
+      // Sort descending by date so newest / upcoming dates appear first
+      timelines.sort((a, b) => b.date.localeCompare(a.date));
+      return timelines;
+    }
+
+    function getCalibrationVerdict(stat, threshold) {
+      if (stat.samples === 0) {
+        return { text: '未有樣本', cls: 'text-slate-400 bg-slate-50 border-slate-200' };
+      }
+      if (stat.samples < 5) {
+        return { text: '樣本偏少 (<5)', cls: 'text-slate-600 bg-slate-100 border-slate-200' };
+      }
+      if (threshold !== 10) {
+        return { text: '體感參考', cls: 'text-sky-700 bg-sky-50 border-sky-200' };
+      }
+      if (stat.rate >= stat.min && stat.rate <= stat.max) {
+        return { text: '符合標稱', cls: 'text-emerald-700 bg-emerald-50 border-emerald-200' };
+      }
+      if (stat.rate < stat.min) {
+        const diff = stat.min - stat.rate;
+        return diff >= 20
+          ? { text: '明顯高估（報大數）', cls: 'text-rose-700 bg-rose-50 border-rose-200' }
+          : { text: '略為高估', cls: 'text-amber-700 bg-amber-50 border-amber-200' };
+      }
+      return { text: '偏低（漏報偏多）', cls: 'text-indigo-700 bg-indigo-50 border-indigo-200' };
+    }
+
+    function renderPsrSection(cal) {
+      const emptyEl = document.getElementById('psr-empty');
+      const contentEl = document.getElementById('psr-content');
+      const badgeEl = document.getElementById('psr-sample-badge');
+      badgeEl.textContent = `有效樣本：${cal.totalSamples} 日次（${cal.completeDaysCount} 個完整日）`;
+
+      if (cal.completeDaysCount === 0 || cal.totalSamples === 0) {
+        emptyEl.classList.remove('hidden');
+        contentEl.classList.add('hidden');
+        return;
+      }
+
+      emptyEl.classList.add('hidden');
+      contentEl.classList.remove('hidden');
+
+      // Render Chart.js grouped horizontal bar chart
+      const ctx = document.getElementById('psr-chart').getContext('2d');
+      const labels = cal.stats.map((s) => `${s.label} (${s.officialText})`);
+      const officialMid = cal.stats.map((s) => s.mid);
+      const actualRates = cal.stats.map((s) => (s.rate === null ? 0 : s.rate));
+      const actualLabel = state.threshold === 10 ? '實際 ≥10mm 比率 (%)' : '實際 ≥0.5mm 比率 (%)';
+
+      if (state.chart) {
+        state.chart.destroy();
+      }
+
+      state.chart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: '官方標稱中位機率 (%)',
+              data: officialMid,
+              backgroundColor: 'rgba(148, 163, 184, 0.45)',
+              borderColor: 'rgba(100, 116, 139, 0.8)',
+              borderWidth: 1,
+              borderRadius: 6,
+            },
+            {
+              label: actualLabel,
+              data: actualRates,
+              backgroundColor: 'rgba(2, 132, 199, 0.85)',
+              borderColor: 'rgba(3, 105, 161, 1)',
+              borderWidth: 1,
+              borderRadius: 6,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          indexAxis: 'y',
+          scales: {
+            x: {
+              min: 0,
+              max: 100,
+              ticks: { callback: (v) => `${v}%`, font: { size: 11 } },
+              grid: { color: '#f1f5f9' },
+            },
+            y: {
+              grid: { display: false },
+              ticks: { font: { size: 12, weight: '500' } },
+            },
+          },
+          plugins: {
+            legend: {
+              position: 'top',
+              align: 'end',
+              labels: { boxWidth: 12, font: { size: 12 } },
+            },
+            tooltip: {
+              callbacks: {
+                afterBody: (items) => {
+                  const idx = items[0]?.dataIndex;
+                  const s = cal.stats[idx];
+                  if (!s) return '';
+                  return `樣本：${s.hits} / ${s.samples} 日次`;
+                },
+              },
+            },
+          },
+        },
+      });
+
+      // Render Table
+      const tbody = document.getElementById('psr-table-body');
+      tbody.innerHTML = cal.stats
+        .map((s) => {
+          const verdict = getCalibrationVerdict(s, state.threshold);
+          const rateText = s.rate === null ? '—' : `${s.rate.toFixed(1)}%`;
+          return `
+            <tr class="hover:bg-slate-50/70">
+              <td class="py-3 pr-3">${psrBadgeHtml(s.label)}</td>
+              <td class="py-3 px-3 text-slate-600">${escapeHtml(s.officialText)}</td>
+              <td class="py-3 px-3 text-right font-medium text-slate-800">${s.samples}</td>
+              <td class="py-3 px-3 text-right text-slate-700">${s.hits}</td>
+              <td class="py-3 px-3 text-right font-bold ${s.rate !== null ? 'text-sky-700' : 'text-slate-400'}">${rateText}</td>
+              <td class="py-3 pl-3 text-right">
+                <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium border ${verdict.cls}">${escapeHtml(verdict.text)}</span>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    function renderTimelineSection(timelines) {
+      const avgEl = document.getElementById('vol-avg-flips');
+      const ffEl = document.getElementById('vol-flipflop-rate');
+      const stripEl = document.getElementById('date-strip');
+      const headerEl = document.getElementById('timeline-header');
+      const listEl = document.getElementById('timeline-list');
+
+      if (!timelines.length) {
+        avgEl.textContent = '平均改口：—';
+        ffEl.textContent = '彈出彈入日數：—';
+        stripEl.innerHTML = '<div class="text-xs text-slate-400 py-2">暫無預報快照資料。</div>';
+        headerEl.innerHTML = '<div class="text-sm text-slate-500">暫無資料可顯示。</div>';
+        listEl.innerHTML = '';
+        return;
+      }
+
+      const multiSnapDays = timelines.filter((t) => t.entries.length >= 2);
+      if (multiSnapDays.length > 0) {
+        const avgPsr = multiSnapDays.reduce((acc, t) => acc + t.psrChanges, 0) / multiSnapDays.length;
+        const ffCount = multiSnapDays.filter((t) => t.isFlipFlop).length;
+        const ffPct = Math.round((ffCount / multiSnapDays.length) * 100);
+        avgEl.textContent = `平均 PSR 改口：${avgPsr.toFixed(1)} 次／日`;
+        ffEl.textContent = `彈出彈入：${ffCount} / ${multiSnapDays.length} 日 (${ffPct}%)`;
+      } else {
+        avgEl.textContent = '平均 PSR 改口：等待更多更新';
+        ffEl.textContent = '彈出彈入：0 日（剛開始追蹤）';
+      }
+
+      // Ensure selectedDate is valid
+      if (!state.selectedDate || !timelines.some((t) => t.date === state.selectedDate)) {
+        // Prefer first day that has flip-flops or multiple updates, else first date
+        const interesting = timelines.find((t) => t.isFlipFlop) || timelines.find((t) => t.psrChanges > 0) || timelines[0];
+        state.selectedDate = interesting.date;
+      }
+
+      stripEl.innerHTML = timelines
+        .map((t) => {
+          const isSelected = t.date === state.selectedDate;
+          const baseCls = isSelected
+            ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+            : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400';
+          const shortDate = t.date.slice(5).replace('-', '/');
+          const rainPill =
+            t.rainInfo && t.rainInfo.hoursCount >= COMPLETE_DAY_HOURS
+              ? `<span class="text-[11px] ${isSelected ? 'text-sky-300' : 'text-sky-700'} font-semibold">${t.rainInfo.totalMm}mm</span>`
+              : t.rainInfo
+              ? `<span class="text-[11px] ${isSelected ? 'text-slate-300' : 'text-slate-400'}">累計 ${t.rainInfo.totalMm}mm</span>`
+              : `<span class="text-[11px] ${isSelected ? 'text-slate-300' : 'text-slate-400'}">未來</span>`;
+          const flipTag = t.isFlipFlop
+            ? `<span class="w-2 h-2 rounded-full bg-rose-500" title="出現彈出彈入"></span>`
+            : t.psrChanges > 0
+            ? `<span class="w-2 h-2 rounded-full bg-amber-400" title="PSR 曾改口 ${t.psrChanges} 次"></span>`
+            : '';
+
+          return `
+            <button type="button" data-date="${escapeHtml(t.date)}" class="date-pill shrink-0 text-left px-3 py-2 rounded-xl border transition ${baseCls}">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold">${escapeHtml(shortDate)}</span>
+                ${flipTag}
+              </div>
+              <div class="text-[11px] ${isSelected ? 'text-slate-300' : 'text-slate-500'}">${escapeHtml(t.week)} · PSR ${escapeHtml(t.latest.psr)}</div>
+              <div class="mt-1 flex items-center justify-between gap-2">
+                ${rainPill}
+                <span class="text-[10px] ${isSelected ? 'text-slate-300' : 'text-slate-400'}">${t.entries.length}次紀錄</span>
+              </div>
+            </button>
+          `;
+        })
+        .join('');
+
+      stripEl.querySelectorAll('.date-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.selectedDate = btn.dataset.date;
+          renderTimelineSection(timelines);
+        });
+      });
+
+      const current = timelines.find((t) => t.date === state.selectedDate);
+      if (!current) return;
+
+      // Render Selected Date Header
+      let rainVerdictHtml = `<span class="text-xs text-slate-500 bg-white border border-slate-200 px-3 py-1.5 rounded-lg">尚未到該日，持續追蹤中</span>`;
+      if (current.rainInfo) {
+        const isComplete = current.rainInfo.hoursCount >= COMPLETE_DAY_HOURS;
+        const hit = current.rainInfo.totalMm >= state.threshold;
+        const statusCls = isComplete
+          ? hit
+            ? 'bg-sky-50 text-sky-900 border-sky-200'
+            : 'bg-white text-slate-700 border-slate-200'
+          : 'bg-amber-50 text-amber-900 border-amber-200';
+        const suffix = isComplete
+          ? hit
+            ? `達標 ≥${state.threshold}mm`
+            : `未達 ${state.threshold}mm`
+          : `累計中 ${current.rainInfo.hoursCount}/24h`;
+        rainVerdictHtml = `
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold ${statusCls}">
+            <span>天文台總部實測：${current.rainInfo.totalMm.toFixed(1)} mm</span>
+            <span class="opacity-70">(${escapeHtml(suffix)})</span>
+          </div>
+        `;
+      }
+
+      const flipFlopBadge = current.isFlipFlop
+        ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800 border border-rose-200">彈出彈入</span>`
+        : '';
+
+      headerEl.innerHTML = `
+        <div class="space-y-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <h3 class="text-base font-bold text-slate-900">${escapeHtml(current.date)}（${escapeHtml(current.week)}）</h3>
+            ${flipFlopBadge}
+          </div>
+          <div class="text-xs text-slate-600">
+            共記錄 <span class="font-semibold text-slate-900">${current.entries.length}</span> 次預報快照 ·
+            PSR 改口 <span class="font-semibold text-slate-900">${current.psrChanges}</span> 次 ·
+            天氣圖示改動 <span class="font-semibold text-slate-900">${current.iconChanges}</span> 次
+          </div>
+        </div>
+        <div>${rainVerdictHtml}</div>
+      `;
+
+      // Render Vertical Timeline Entries
+      listEl.innerHTML = current.entries
+        .map((entry, idx) => {
+          const prev = idx > 0 ? current.entries[idx - 1] : null;
+          let diffHtml = '<span class="text-[11px] text-slate-400">首次記錄</span>';
+          let dotClass = 'bg-slate-300 border-white';
+          if (prev) {
+            if (entry.psrRank > prev.psrRank) {
+              diffHtml = `<span class="text-[11px] font-semibold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">↑ PSR 由「${escapeHtml(prev.psr)}」調高</span>`;
+              dotClass = 'bg-sky-500 border-white';
+            } else if (entry.psrRank < prev.psrRank) {
+              diffHtml = `<span class="text-[11px] font-semibold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded">↓ PSR 由「${escapeHtml(prev.psr)}」調低</span>`;
+              dotClass = 'bg-rose-500 border-white';
+            } else if (entry.icon !== prev.icon || entry.weather !== prev.weather) {
+              diffHtml = '<span class="text-[11px] font-medium text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">描述／圖示微調</span>';
+              dotClass = 'bg-amber-400 border-white';
+            } else {
+              diffHtml = '<span class="text-[11px] text-slate-400">維持不變</span>';
+            }
+          }
+
+          const leadLabel =
+            entry.leadDays > 0
+              ? `提前 ${entry.leadDays} 日`
+              : entry.leadDays === 0
+              ? '當日更新'
+              : `${entry.leadDays} 日`;
+          const tempText =
+            entry.minTemp !== null && entry.maxTemp !== null
+              ? `${entry.minTemp}–${entry.maxTemp}°C`
+              : '';
+
+          return `
+            <li class="ml-5 relative">
+              <span class="absolute -left-[27px] top-1.5 w-3 h-3 rounded-full border-2 ${dotClass}"></span>
+              <div class="bg-white rounded-xl border border-slate-200 p-3 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-xs font-semibold text-slate-800">${escapeHtml(formatHktShort(entry.updateTime))}</span>
+                    <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">${escapeHtml(leadLabel)}</span>
+                    ${psrBadgeHtml(entry.psr)}
+                    ${iconBadgeHtml(entry.icon)}
+                  </div>
+                  <div>${diffHtml}</div>
+                </div>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 text-xs text-slate-600">
+                  <span>${escapeHtml(entry.weather)}</span>
+                  ${tempText ? `<span class="text-slate-400 shrink-0">${escapeHtml(tempText)}</span>` : ''}
+                </div>
+              </div>
+            </li>
+          `;
+        })
+        .join('');
+    }
+
+    function renderAll() {
+      const { fnd, rain, loadError } = getActiveData();
+
+      // Mode toggles & demo banner
+      const demoBanner = document.getElementById('demo-banner');
+      const errorBanner = document.getElementById('error-banner');
+      const btnReal = document.getElementById('btn-mode-real');
+      const btnDemo = document.getElementById('btn-mode-demo');
+
+      if (state.mode === 'demo') {
+        demoBanner.classList.remove('hidden');
+        errorBanner.classList.add('hidden');
+        btnDemo.className = 'px-3 py-1.5 text-xs font-medium rounded-lg transition tab-btn-active';
+        btnReal.className = 'px-3 py-1.5 text-xs font-medium rounded-lg transition tab-btn-idle';
+      } else {
+        demoBanner.classList.add('hidden');
+        btnReal.className = 'px-3 py-1.5 text-xs font-medium rounded-lg transition tab-btn-active';
+        btnDemo.className = 'px-3 py-1.5 text-xs font-medium rounded-lg transition tab-btn-idle';
+        if (loadError) {
+          errorBanner.classList.remove('hidden');
+          errorBanner.innerHTML = `
+            <div class="font-semibold">無法載入真實 JSON 數據（${escapeHtml(loadError)}）</div>
+            <div class="text-xs">如果你直接雙擊本機 <code>index.html</code>（<code>file://</code>），瀏覽器會因安全限制阻擋讀取 <code>data/*.json</code>。請改用本地靜態伺服器或部署到 GitHub Pages 開啟，亦可先按右上角「模擬示範（30 日）」預覽介面。</div>
+          `;
+        } else {
+          errorBanner.classList.add('hidden');
+        }
+      }
+
+      // Update filter button styles
+      document.querySelectorAll('.threshold-btn').forEach((btn) => {
+        const active = Number(btn.dataset.threshold) === state.threshold;
+        btn.className = `threshold-btn px-3 py-1.5 text-xs font-medium rounded-lg transition ${active ? 'tab-btn-active' : 'tab-btn-idle'}`;
+      });
+      document.querySelectorAll('.lead-btn').forEach((btn) => {
+        const active = btn.dataset.lead === state.leadFilter;
+        btn.className = `lead-btn px-2.5 py-1.5 text-xs font-medium rounded-lg transition ${active ? 'tab-btn-active' : 'tab-btn-idle'}`;
+      });
+
+      const cal = computePsrCalibration(fnd, rain, state.threshold, state.leadFilter);
+      const timelines = buildDateTimelines(fnd, rain);
+
+      // Update top status metrics
+      document.getElementById('stat-snapshots').textContent = fnd?.snapshots?.length ?? 0;
+      document.getElementById('stat-complete-days').textContent = cal.completeDaysCount;
+      document.getElementById('stat-hours').textContent = Object.keys(rain?.hourly || {}).length;
+      const latestCheck = [fnd?.lastChecked, rain?.lastChecked].filter(Boolean).sort().pop();
+      document.getElementById('stat-last-checked').textContent = formatHktShort(latestCheck);
+
+      renderPsrSection(cal);
+      renderTimelineSection(timelines);
+    }
+
+    async function loadRealData() {
+      try {
+        const cacheBust = `?t=${Math.floor(Date.now() / 60000)}`;
+        const [fndRes, rainRes] = await Promise.all([
+          fetch(`./data/fnd.json${cacheBust}`),
+          fetch(`./data/hko_rain.json${cacheBust}`),
+        ]);
+        if (!fndRes.ok) throw new Error(`fnd.json HTTP ${fndRes.status}`);
+        if (!rainRes.ok) throw new Error(`hko_rain.json HTTP ${rainRes.status}`);
+        state.realData.fnd = await fndRes.json();
+        state.realData.rain = await rainRes.json();
+        state.realData.loadError = null;
+      } catch (err) {
+        state.realData.loadError = err?.message || String(err);
+      }
+      renderAll();
+    }
+
+    // Bind Controls
+    document.getElementById('btn-mode-real').addEventListener('click', () => {
+      state.mode = 'real';
+      state.selectedDate = null;
+      renderAll();
+    });
+    document.getElementById('btn-mode-demo').addEventListener('click', () => {
+      state.mode = 'demo';
+      state.selectedDate = null;
+      renderAll();
+    });
+    document.getElementById('btn-back-real').addEventListener('click', () => {
+      state.mode = 'real';
+      state.selectedDate = null;
+      renderAll();
+    });
+    document.getElementById('btn-empty-demo').addEventListener('click', () => {
+      state.mode = 'demo';
+      state.selectedDate = null;
+      renderAll();
+    });
+
+    document.querySelectorAll('.threshold-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.threshold = Number(btn.dataset.threshold);
+        renderAll();
+      });
+    });
+
+    document.querySelectorAll('.lead-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.leadFilter = btn.dataset.lead;
+        renderAll();
+      });
+    });
+
+    loadRealData();
+  </script>
+</body>
+</html>
