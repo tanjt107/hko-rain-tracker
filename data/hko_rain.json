@@ -1,7 +1,7 @@
 {
   "stationId": "RF023",
   "stationName": "香港天文台",
-  "lastChecked": "2026-12-29T23:40:35+08:00",
+  "lastChecked": "2026-12-30T06:04:53+08:00",
   "hourly": {
     "2026-12-28T18": {
       "mm": 0,
@@ -22,6 +22,11 @@
       "mm": 0,
       "obsTime": "2026-12-29T23:15:00+08:00",
       "missing": false
+    },
+    "2026-12-30T05": {
+      "mm": 0,
+      "obsTime": "2026-12-30T05:45:00+08:00",
+      "missing": false
     }
   },
   "daily": {
@@ -33,6 +38,11 @@
     "2026-12-29": {
       "totalMm": 0,
       "hoursCount": 3,
+      "missingHours": 0
+    },
+    "2026-12-30": {
+      "totalMm": 0,
+      "hoursCount": 1,
       "missingHours": 0
     }
   }
